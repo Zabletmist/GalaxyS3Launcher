@@ -1,6 +1,6 @@
 # Galaxy S III Launcher
 
-Primera base de desarrollo para el Samsung Galaxy S III SGH-T999N con Android 4.3 (API 18).
+Segunda revisión de desarrollo para el Samsung Galaxy S III SGH-T999N con Android 4.3 (API 18).
 
 ## Estado de esta base
 
@@ -8,12 +8,14 @@ Incluye:
 - Actividad registrada como launcher `HOME`.
 - Fondo negro absoluto `#000000`.
 - Reloj y fecha compactos.
-- Cajón básico con aplicaciones iniciables, ordenadas alfabéticamente.
+- Barra de estado oculta en la pantalla del launcher mediante pantalla completa de Android 4.3.
+- Cajón de aplicaciones a pantalla completa, con búsqueda local, contador y cuadrícula de cuatro columnas.
+- Apertura del cajón mediante deslizamiento hacia arriba o un control discreto en el inicio.
 - Tecla física Menú para abrir el menú propio cuando la actividad está en primer plano.
 - Atrás cierra los diálogos; si no hay una vista secundaria abierta, el launcher permanece en inicio.
 - Home y Recientes quedan bajo control del sistema.
 
-Todavía no incluye ajustes configurables, dock, widgets, páginas, gestos ni panel lateral.
+Todavía no incluye ajustes configurables, dock, widgets, páginas personalizables ni panel lateral. El gesto de deslizamiento implementado se limita a abrir el cajón desde la pantalla principal.
 
 ## Compatibilidad y compilación
 
@@ -37,9 +39,11 @@ El APK de depuración se genera en:
 
 La compilación todavía debe ejecutarse en CI. La configuración del toolchain es coherente según las matrices oficiales de compatibilidad, pero eso no demuestra compatibilidad real con el Galaxy S III. Hay que instalar y probar en el SGH-T999N con Android 4.3:
 1. Seleccionarlo como aplicación de inicio predeterminada.
-2. Confirmar negro `#000000` en toda el área del launcher.
-3. Abrir aplicaciones desde el cajón.
-4. Probar Menú izquierdo y Atrás derecho.
-5. Confirmar que Home y la pulsación prolongada de Home siguen abriendo Inicio y Recientes del sistema.
+2. Confirmar que la barra de estado desaparece al estar en el launcher y vuelve a comportarse normalmente al abrir otras aplicaciones.
+3. Confirmar negro `#000000` en toda el área del launcher.
+4. Abrir el cajón con deslizamiento hacia arriba y con el control discreto.
+5. Probar búsqueda, cuadrícula, apertura de aplicaciones y botón Atrás.
+6. Probar Menú izquierdo.
+7. Confirmar que Home y la pulsación prolongada de Home siguen abriendo Inicio y Recientes del sistema.
 
 La tecla Menú debe comprobarse en el firmware concreto: algunas ROM pueden gestionar las teclas capacitivas de forma distinta.
