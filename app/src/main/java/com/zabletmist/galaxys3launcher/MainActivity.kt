@@ -2,45 +2,54 @@ package com.zabletmist.galaxys3launcher
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.DialogInterface
 import android.content.Intent
-import android.content.IntentFilter
-import android.content.pm.ResolveInfo
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.util.LruCache
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import android.widget.BaseAdapter
 import android.widget.EditText
-import android.widget.FrameLayout
 import android.widget.GridView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.text.Editable
-import android.text.TextWatcher
+import android.widget.Toast
+import com.zabletmist.galaxys3launcher.core.LauncherLogic
 import java.text.Collator
 import java.text.SimpleDateFormat
+import java.util.ArrayList
 import java.util.Collections
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 class MainActivity : Activity() {
     private var clockView: TextView? = null
     private var dateView: TextView? = null
     private var drawerDialog: AlertDialog? = null
+    private var cachedApps: List<LaunchableApp>? = null
+    private var timeFormatter: SimpleDateFormat? = null
+    private var dateFormatter: SimpleDateFormat? = null
+    private var formatterLocale: Locale? = null
     private var downY = 0f
 
-    private val timeReceiver = object : BroadcastReceiver() {
+    // Caché acotada: conserva estados de iconos recientes, no todos los iconos instalados.
+    private val iconCache = LruCache<String, Drawable.ConstantState>(24)
+
+    private val timeReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = updateClock()
     }
 
@@ -54,7 +63,7 @@ class MainActivity : Activity() {
     }
 
     private fun hideStatusBar() {
-        // API 18: oculta la barra de estado sin ocultar la navegación física del teléfono.
+        // API 18: pantalla completa sin intentar ocultar los botones físicos/capacitivos.
         window.setFlags(
             WindowManager.LayoutParams.FLAG_FULLSCREEN,
             WindowManager.LayoutParams.FLAG_FULLSCREEN
@@ -68,13 +77,17 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        val filter = IntentFilter().apply {
+        val filter = android.content.IntentFilter().apply {
             addAction(Intent.ACTION_TIME_TICK)
             addAction(Intent.ACTION_TIME_CHANGED)
             addAction(Intent.ACTION_DATE_CHANGED)
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            addAction(Intent.ACTION_LOCALE_CHANGED)
         }
         registerReceiver(timeReceiver, filter)
+        // Al volver de otra aplicación, permite detectar instalaciones y cambios recientes.
+        cachedApps = null
+        iconCache.evictAll()
         updateClock()
     }
 
@@ -92,64 +105,105 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setBackgroundColor(BLACK)
-            setPadding(dp(24), dp(24), dp(24), dp(18))
+            setPadding(dp(24), dp(20), dp(24), dp(12))
             setOnTouchListener { _, event ->
                 when (event.action) {
-                    MotionEvent.ACTION_DOWN -> downY = event.y
-                    MotionEvent.ACTION_UP -> {
-                        val distance = downY - event.y
-                        if (distance > dp(72)) {
-                            showAppDrawer()
-                            true
-                        } else false
+                    MotionEvent.ACTION_DOWN -> {
+                        downY = event.y
+                        true
                     }
+                    MotionEvent.ACTION_MOVE -> true
+                    MotionEvent.ACTION_UP -> {
+                        if (LauncherLogic.isUpwardSwipe(downY, event.y, dp(72).toFloat())) {
+                            showAppDrawer()
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_CANCEL -> true
                     else -> false
                 }
             }
         }
 
+        val center = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(BLACK)
+        }
+
+        val accent = View(this).apply {
+            val gradient = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(ELECTRIC_BLUE, CYAN)
+            )
+            gradient.cornerRadius = dp(2).toFloat()
+            background = gradient
+        }
+        center.addView(accent, LinearLayout.LayoutParams(dp(34), dp(3)).apply {
+            bottomMargin = dp(18)
+        })
+
         clockView = TextView(this).apply {
             setTextColor(Color.WHITE)
-            textSize = 48f
+            textSize = 58f
             typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
             gravity = Gravity.CENTER
+            includeFontPadding = false
         }
         dateView = TextView(this).apply {
-            setTextColor(Color.rgb(125, 165, 185))
-            textSize = 13f
+            setTextColor(SECONDARY_TEXT)
+            textSize = 12.5f
             gravity = Gravity.CENTER
-            setPadding(0, dp(4), 0, dp(28))
+            setPadding(0, dp(9), 0, 0)
         }
+
+        center.addView(clockView, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        center.addView(dateView, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        root.addView(center, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
 
         val appsButton = TextView(this).apply {
-            text = "⌃"
-            contentDescription = "Abrir aplicaciones"
-            setTextColor(Color.rgb(105, 205, 235))
-            textSize = 25f
+            text = "APLICACIONES   ↑"
+            contentDescription = getString(R.string.open_apps)
+            setTextColor(CYAN)
+            textSize = 12f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             gravity = Gravity.CENTER
-            setPadding(dp(18), dp(4), dp(18), dp(4))
-            setBackgroundColor(Color.TRANSPARENT)
+            setBackgroundDrawable(outlinedBackground(BUTTON_SURFACE, ELECTRIC_BLUE, dp(22).toFloat()))
+            setPadding(dp(22), 0, dp(22), 0)
+            isFocusable = true
+            isClickable = true
             setOnClickListener { showAppDrawer() }
         }
-
-        root.addView(clockView, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
-        root.addView(dateView, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
         root.addView(appsButton, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
+            ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)
+        ).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            bottomMargin = dp(18)
+        })
         setContentView(root)
     }
 
     private fun updateClock() {
         val clock = clockView ?: return
         val date = dateView ?: return
+        val locale = Locale.getDefault()
+        if (formatterLocale != locale || timeFormatter == null || dateFormatter == null) {
+            formatterLocale = locale
+            timeFormatter = SimpleDateFormat("HH:mm", locale)
+            dateFormatter = SimpleDateFormat("EEEE, d MMMM yyyy", locale)
+        }
+        val zone = TimeZone.getDefault()
+        timeFormatter?.timeZone = zone
+        dateFormatter?.timeZone = zone
         val now = Date()
-        clock.text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(now)
-        date.text = SimpleDateFormat("EEEE, d MMMM yyyy", Locale.getDefault()).format(now)
+        clock.text = timeFormatter?.format(now)
+        date.text = dateFormatter?.format(now)
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
@@ -166,7 +220,7 @@ class MainActivity : Activity() {
             .setItems(options) { _: DialogInterface, which: Int ->
                 if (which == 0) showAppDrawer() else showAbout()
             }
-            .setNegativeButton("Cerrar", null)
+            .setNegativeButton(getString(R.string.close), null)
             .create()
         showBlackDialog(dialog)
     }
@@ -174,8 +228,8 @@ class MainActivity : Activity() {
     private fun showAbout() {
         val dialog = AlertDialog.Builder(this)
             .setTitle(getString(R.string.app_name))
-            .setMessage("Versión 0.2.0\n\nLauncher ligero para Galaxy S III.\nAndroid 4.3 (API 18).")
-            .setPositiveButton("Aceptar", null)
+            .setMessage("Versión 0.3.0\n\nLauncher ligero para Galaxy S III.\nAndroid 4.3 (API 18).")
+            .setPositiveButton(getString(R.string.accept), null)
             .create()
         showBlackDialog(dialog)
     }
@@ -186,7 +240,7 @@ class MainActivity : Activity() {
         if (allApps.isEmpty()) {
             val empty = AlertDialog.Builder(this)
                 .setMessage(getString(R.string.empty_apps))
-                .setPositiveButton("Aceptar", null)
+                .setPositiveButton(getString(R.string.accept), null)
                 .create()
             showBlackDialog(empty)
             return
@@ -195,61 +249,90 @@ class MainActivity : Activity() {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(BLACK)
-            setPadding(dp(14), dp(10), dp(14), dp(8))
+            setPadding(dp(16), dp(12), dp(16), dp(8))
         }
         val heading = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         val title = TextView(this).apply {
-            text = "APLICACIONES"
+            text = getString(R.string.apps_title)
             setTextColor(Color.WHITE)
-            textSize = 16f
-            typeface = Typeface.DEFAULT_BOLD
+            textSize = 17f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            includeFontPadding = false
         }
         val countView = TextView(this).apply {
             text = allApps.size.toString()
-            setTextColor(Color.rgb(90, 190, 225))
+            setTextColor(CYAN)
             textSize = 12f
-            gravity = Gravity.RIGHT or Gravity.CENTER_VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundDrawable(outlinedBackground(BUTTON_SURFACE, BORDER_BLUE, dp(14).toFloat()))
+            setPadding(dp(8), 0, dp(8), 0)
         }
         heading.addView(title, LinearLayout.LayoutParams(0, dp(42), 1f))
-        heading.addView(countView, LinearLayout.LayoutParams(dp(42), dp(42)))
+        heading.addView(countView, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, dp(28)
+        ))
+
+        val accentLine = View(this).apply {
+            val gradient = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(ELECTRIC_BLUE, CYAN, Color.TRANSPARENT)
+            )
+            gradient.cornerRadius = dp(1).toFloat()
+            background = gradient
+        }
 
         val search = EditText(this).apply {
-            hint = "Buscar aplicaciones"
-            setHintTextColor(Color.rgb(125, 125, 125))
+            hint = getString(R.string.search_apps)
+            setHintTextColor(SECONDARY_TEXT)
             setTextColor(Color.WHITE)
             textSize = 14f
-            singleLine = true
+            setSingleLine(true)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            setBackgroundDrawable(outlinedBackground(SEARCH_SURFACE, BORDER_BLUE, dp(8).toFloat()))
             setPadding(dp(12), 0, dp(12), 0)
-            setBackgroundColor(Color.rgb(20, 20, 20))
         }
         val grid = GridView(this).apply {
             numColumns = 4
             columnWidth = dp(68)
             stretchMode = GridView.STRETCH_COLUMN_WIDTH
-            verticalSpacing = dp(14)
-            horizontalSpacing = dp(4)
-            setPadding(0, dp(14), 0, dp(12))
+            verticalSpacing = dp(10)
+            horizontalSpacing = dp(3)
+            setPadding(0, dp(12), 0, dp(12))
             clipToPadding = false
             setBackgroundColor(BLACK)
+            isVerticalScrollBarEnabled = true
         }
         val adapter = AppGridAdapter(this, allApps)
         grid.adapter = adapter
-        search.addTextChangedListener(object : TextWatcher {
+
+        val resultsLabel = TextView(this).apply {
+            text = allApps.size.toString() + " " + getString(R.string.results_suffix)
+            setTextColor(SECONDARY_TEXT)
+            textSize = 11f
+            setPadding(dp(2), dp(6), 0, dp(2))
+        }
+        search.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                adapter.filter(s?.toString() ?: "")
-                this@MainActivity.runOnUiThread { countView.text = adapter.count.toString() }
+                val resultCount = adapter.filter(s?.toString() ?: "")
+                resultsLabel.text = "$resultCount ${getString(R.string.results_suffix)}"
+                countView.text = resultCount.toString()
             }
-            override fun afterTextChanged(s: Editable?) {}
+            override fun afterTextChanged(s: android.text.Editable?) {}
         })
 
         content.addView(heading)
+        content.addView(accentLine, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(2)
+        ).apply { bottomMargin = dp(12) })
         content.addView(search, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(44)
         ))
+        content.addView(resultsLabel)
         content.addView(grid, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ))
@@ -262,14 +345,7 @@ class MainActivity : Activity() {
                 addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
             }
         }
-        grid.setOnItemClickListener { _, _, position, _ ->
-            try {
-                startActivity(adapter.getItem(position).launchIntent)
-                drawerDialog?.dismiss()
-            } catch (_: Exception) {
-                // La aplicación pudo desaparecer después de cargar el listado.
-            }
-        }
+        grid.setOnItemClickListener { _, _, position, _ -> launchApp(adapter.getItem(position)) }
         drawerDialog?.show()
         drawerDialog?.window?.apply {
             setBackgroundDrawable(ColorDrawable(BLACK))
@@ -285,21 +361,59 @@ class MainActivity : Activity() {
     }
 
     private fun loadLaunchableApps(): List<LaunchableApp> {
-        val pm = packageManager
+        cachedApps?.let { return it }
+
         val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val resolved = pm.queryIntentActivities(query, 0)
+        val resolved = packageManager.queryIntentActivities(query, 0)
         val apps = ArrayList<LaunchableApp>(resolved.size)
-        for (info: ResolveInfo in resolved) {
-            val packageName = info.activityInfo.packageName
-            val launch = Intent(Intent.ACTION_MAIN)
-                .addCategory(Intent.CATEGORY_LAUNCHER)
-                .setClassName(packageName, info.activityInfo.name)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            apps.add(LaunchableApp(info.loadLabel(pm).toString(), info.loadIcon(pm), launch))
+        for (info in resolved) {
+            val activityInfo = info.activityInfo ?: continue
+            val label = info.loadLabel(packageManager)?.toString() ?: activityInfo.name
+            apps.add(
+                LaunchableApp(
+                    packageName = activityInfo.packageName,
+                    activityName = activityInfo.name,
+                    label = label,
+                    searchKey = LauncherLogic.normalizeForSearch(label)
+                )
+            )
         }
         val collator = Collator.getInstance()
         Collections.sort(apps) { first, second -> collator.compare(first.label, second.label) }
+        cachedApps = apps
         return apps
+    }
+
+    private fun loadAppIcon(app: LaunchableApp): Drawable {
+        val key = app.packageName + "/" + app.activityName
+        val cachedState = iconCache.get(key)
+        if (cachedState != null) return cachedState.newDrawable(resources)
+
+        return try {
+            val icon = packageManager.getActivityIcon(ComponentName(app.packageName, app.activityName))
+            val state = icon.constantState
+            if (state != null) {
+                iconCache.put(key, state)
+                state.newDrawable(resources)
+            } else {
+                icon
+            }
+        } catch (_: Exception) {
+            resources.getDrawable(android.R.drawable.sym_def_app_icon)
+        }
+    }
+
+    private fun launchApp(app: LaunchableApp) {
+        val intent = Intent(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_LAUNCHER)
+            .setClassName(app.packageName, app.activityName)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            drawerDialog?.dismiss()
+            startActivity(intent)
+        } catch (_: Exception) {
+            Toast.makeText(this, R.string.app_unavailable, Toast.LENGTH_SHORT).show()
+        }
     }
 
     override fun onBackPressed() {
@@ -307,10 +421,25 @@ class MainActivity : Activity() {
         // Sin una vista secundaria, el launcher permanece abierto.
     }
 
+    private fun outlinedBackground(fill: Int, stroke: Int, radius: Float): GradientDrawable {
+        return GradientDrawable().apply {
+            setColor(fill)
+            setCornerRadius(radius)
+            setStroke(dp(1), stroke)
+        }
+    }
+
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density + 0.5f).toInt()
 
-    private data class LaunchableApp(val label: String, val icon: Drawable, val launchIntent: Intent)
+    private data class LaunchableApp(
+        val packageName: String,
+        val activityName: String,
+        val label: String,
+        val searchKey: String
+    )
+
+    private data class AppViewHolder(val icon: ImageView, val label: TextView)
 
     private inner class AppGridAdapter(
         context: Context,
@@ -319,12 +448,13 @@ class MainActivity : Activity() {
         private val adapterContext = context
         private var visibleApps: List<LaunchableApp> = allApps
 
-        fun filter(query: String) {
-            val needle = query.trim().toLowerCase(Locale.getDefault())
-            visibleApps = if (needle.isEmpty()) allApps else allApps.filter {
-                it.label.toLowerCase(Locale.getDefault()).contains(needle)
+        fun filter(query: String): Int {
+            val normalizedQuery = LauncherLogic.normalizeForSearch(query)
+            visibleApps = allApps.filter {
+                LauncherLogic.matchesNormalizedApp(it.searchKey, normalizedQuery)
             }
             notifyDataSetChanged()
+            return visibleApps.size
         }
 
         override fun getCount(): Int = visibleApps.size
@@ -333,24 +463,22 @@ class MainActivity : Activity() {
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             val cell: LinearLayout
-            if (convertView is LinearLayout) {
+            val holder: AppViewHolder
+            if (convertView is LinearLayout && convertView.tag is AppViewHolder) {
                 cell = convertView
+                holder = cell.tag as AppViewHolder
             } else {
                 cell = LinearLayout(adapterContext).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER
                     setPadding(dp(3), dp(7), dp(3), dp(7))
-                    isFocusable = true
-                    isClickable = true
                 }
                 val icon = ImageView(adapterContext).apply {
-                    id = android.R.id.icon
                     scaleType = ImageView.ScaleType.FIT_CENTER
                 }
-                cell.addView(icon, LinearLayout.LayoutParams(dp(50), dp(50)))
+                cell.addView(icon, LinearLayout.LayoutParams(dp(48), dp(48)))
                 val label = TextView(adapterContext).apply {
-                    id = android.R.id.text1
-                    setTextColor(Color.rgb(225, 225, 225))
+                    setTextColor(ITEM_TEXT)
                     textSize = 10.5f
                     gravity = Gravity.CENTER
                     maxLines = 2
@@ -359,15 +487,25 @@ class MainActivity : Activity() {
                 cell.addView(label, LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
                 ))
+                holder = AppViewHolder(icon, label)
+                cell.tag = holder
             }
+
             val app = visibleApps[position]
-            cell.findViewById<ImageView>(android.R.id.icon).setImageDrawable(app.icon)
-            cell.findViewById<TextView>(android.R.id.text1).text = app.label
+            holder.icon.setImageDrawable(loadAppIcon(app))
+            holder.label.text = app.label
             return cell
         }
     }
 
     companion object {
         private const val BLACK = Color.BLACK
+        private val CYAN = Color.rgb(83, 211, 239)
+        private val ELECTRIC_BLUE = Color.rgb(43, 112, 255)
+        private val BORDER_BLUE = Color.rgb(26, 65, 86)
+        private val BUTTON_SURFACE = Color.rgb(5, 13, 19)
+        private val SEARCH_SURFACE = Color.rgb(8, 15, 20)
+        private val SECONDARY_TEXT = Color.rgb(126, 151, 165)
+        private val ITEM_TEXT = Color.rgb(225, 232, 236)
     }
 }

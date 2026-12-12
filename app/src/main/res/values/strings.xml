@@ -3,4 +3,11 @@
     <string name="empty_apps">No se encontraron aplicaciones iniciables.</string>
     <string name="menu_apps">Aplicaciones</string>
     <string name="menu_about">Acerca del launcher</string>
+    <string name="open_apps">Abrir aplicaciones</string>
+    <string name="apps_title">Aplicaciones</string>
+    <string name="search_apps">Buscar aplicaciones</string>
+    <string name="results_suffix">resultados</string>
+    <string name="close">Cerrar</string>
+    <string name="accept">Aceptar</string>
+    <string name="app_unavailable">Esta aplicación ya no está disponible.</string>
 </resources>

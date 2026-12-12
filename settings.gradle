@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "GalaxyS3Launcher"
-include(":app")
+include(":app", ":core")
