@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">Galaxy S III Launcher</string>
+    <string name="empty_apps">No se encontraron aplicaciones iniciables.</string>
+    <string name="menu_apps">Aplicaciones</string>
+    <string name="menu_about">Acerca del launcher</string>
+</resources>
